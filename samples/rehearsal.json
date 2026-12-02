@@ -1,0 +1,10 @@
+{
+  "hall": "石桥",
+  "sections": [
+    {"section_id": "opening", "text": "灯亮了。请入场。"}
+  ],
+  "cards": [
+    {"section_id": "opening", "seat": "甲", "prompt_id": "lamp", "text": "灯亮了"},
+    {"section_id": "opening", "seat": "乙", "prompt_id": "entrance", "text": "请入场"}
+  ]
+}
