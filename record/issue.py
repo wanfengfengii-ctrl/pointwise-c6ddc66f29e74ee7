@@ -3,6 +3,7 @@ from record.eligibility import check_record_eligibility
 from record.lines import build_record_lines
 from record.snapshots import (RecordSnapshot, bind_record_request, read_record_request,
                               read_shift_record, read_signed_record, store_signed_record)
+from trial.state import build_trial_view, read_shift_trial_item
 
 
 def issue_record(db, hall, shift, op_id):
@@ -21,4 +22,8 @@ def issue_record(db, hall, shift, op_id):
     if eligibility['status'] == 'pending':
         return eligibility
     lines = build_record_lines(db, hall, eligibility['shift'])
-    return store_signed_record(db, hall, RecordSnapshot(shift, op_id, lines))
+    trial = None
+    item = read_shift_trial_item(db, hall, eligibility['shift'])
+    if item is not None:
+        trial = build_trial_view(db, hall, item)
+    return store_signed_record(db, hall, RecordSnapshot(shift, op_id, lines, trial))

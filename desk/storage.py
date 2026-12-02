@@ -102,6 +102,49 @@ CREATE TABLE IF NOT EXISTS record_requests (
     PRIMARY KEY (hall, op_id),
     FOREIGN KEY (hall, shift) REFERENCES shifts(hall, shift)
 );
+CREATE TABLE IF NOT EXISTS hall_meta (
+    hall TEXT PRIMARY KEY NOT NULL, policy TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trial_open_requests (
+    hall TEXT NOT NULL, op_id TEXT NOT NULL, item_id TEXT NOT NULL, shift TEXT NOT NULL,
+    shared_op_id TEXT NOT NULL, official_seat TEXT,
+    PRIMARY KEY (hall, op_id)
+);
+CREATE TABLE IF NOT EXISTS trial_items (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, shift TEXT NOT NULL, open_op_id TEXT NOT NULL,
+    shared_op_id TEXT NOT NULL, shared_snapshot TEXT NOT NULL,
+    policy TEXT NOT NULL, official_seat TEXT, nonce TEXT NOT NULL,
+    tickets_json TEXT NOT NULL, open_result TEXT NOT NULL,
+    official_status TEXT NOT NULL CHECK (official_status IN ('pending', 'none', 'selected')),
+    official_choice_seat TEXT, official_receipt TEXT,
+    PRIMARY KEY (hall, item_id), UNIQUE (hall, shift), UNIQUE (hall, open_op_id)
+);
+CREATE TABLE IF NOT EXISTS trial_reports (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, op_id TEXT NOT NULL,
+    seat TEXT NOT NULL, terminal TEXT NOT NULL, result TEXT NOT NULL,
+    PRIMARY KEY (hall, item_id, op_id)
+);
+CREATE TABLE IF NOT EXISTS trial_seats (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, seat TEXT NOT NULL,
+    terminal TEXT NOT NULL, single_json TEXT, joint_json TEXT,
+    PRIMARY KEY (hall, item_id, seat)
+);
+CREATE TABLE IF NOT EXISTS trial_decisions (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, op_id TEXT NOT NULL,
+    seat TEXT, receipt TEXT, official_json TEXT,
+    PRIMARY KEY (hall, item_id, op_id)
+);
+CREATE TABLE IF NOT EXISTS seat_items (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, seat TEXT NOT NULL,
+    ticket TEXT NOT NULL, payload TEXT NOT NULL,
+    single_json TEXT, joint_json TEXT, terminal TEXT,
+    PRIMARY KEY (hall, item_id)
+);
+CREATE TABLE IF NOT EXISTS seat_operations (
+    hall TEXT NOT NULL, item_id TEXT NOT NULL, op_id TEXT NOT NULL,
+    kind TEXT NOT NULL, request_json TEXT NOT NULL, result_json TEXT NOT NULL,
+    PRIMARY KEY (hall, item_id, op_id)
+);
 CREATE TABLE IF NOT EXISTS signed_records (
     hall TEXT NOT NULL, op_id TEXT NOT NULL, shift TEXT NOT NULL, snapshot TEXT NOT NULL,
     PRIMARY KEY (hall, op_id), UNIQUE (hall, shift),

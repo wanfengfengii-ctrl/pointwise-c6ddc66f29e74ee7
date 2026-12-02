@@ -5,6 +5,7 @@ from handover.pending import pending_reasons
 from handover.roster import mark_shift_reconciled, read_shift
 from joint.orders import read_joint_order
 from joint.settle import read_joint_outcome
+from trial.state import trial_pending_reasons
 
 
 def _verify(db, hall, prompt_id, shift, outcome, receipt_op):
@@ -42,9 +43,10 @@ def read_shift_reconciliation(db, hall, shift):
     target = read_shift(db, hall, shift)
     if target['state'] == 'current':
         return {'status': 'pending', 'shift': shift, 'reasons': [{'code': 'shift_still_current'}]}
-    reasons = pending_reasons(db, hall, shift)
+    reasons = [asdict(reason) for reason in pending_reasons(db, hall, shift)]
+    reasons.extend(trial_pending_reasons(db, hall, shift))
     if reasons:
-        return {'status': 'pending', 'shift': shift, 'reasons': [asdict(reason) for reason in reasons]}
+        return {'status': 'pending', 'shift': shift, 'reasons': reasons}
     return {'status': 'reconciled', 'shift': shift}
 
 

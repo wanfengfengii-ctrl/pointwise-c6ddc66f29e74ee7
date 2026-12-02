@@ -1,5 +1,5 @@
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from inspect import signature
 import json
@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from desk.accept import call
-from desk.storage import BusinessError, install_schema, nonempty, transaction
+from desk.storage import BusinessError, SEATS, install_schema, nonempty, transaction, valid_seat
 from handover.cut import switch_shift
 from handover.roster import initialize_roster, read_current_shift
 from joint.opening import open_joint
@@ -22,6 +22,10 @@ from script.card_issue import issue_card
 from script.card_read import list_seat_cards, read_card
 from script.rehearsal_setup import initialize_rehearsal_sections
 from script.sections import read_section, register_section
+from trial.meta import configure_policy
+from trial.opening import open_trial, trial_policy
+from trial.seats import install_ticket, joint_call, return_part, seat_receipt, single_call
+from trial.verify import decide_trial, report_trial, trial_status
 
 
 DEFAULT_SEED = Path(__file__).resolve().parent.parent / 'samples' / 'rehearsal.json'
@@ -45,11 +49,20 @@ ROUTES = {
     '/settle_joint': settle_joint, '/report': _report, '/switch_shift': switch_shift,
     '/issue_record': issue_record, '/lookup': lookup,
 }
+RECORD_ROUTES = {
+    **ROUTES,
+    '/trial/policy': trial_policy, '/trial/open': open_trial, '/trial/report': report_trial,
+    '/trial/decide': decide_trial, '/trial/status': trial_status,
+}
+SEAT_ROUTES = {
+    '/trial/install': install_ticket, '/trial/single': single_call, '/trial/joint': joint_call,
+    '/trial/return': return_part, '/trial/receipt': seat_receipt,
+}
 RESULT_CODES = {'pending': 202, 'not_found': 404}
 
 
-def make_handler(db_path, hall):
-    signatures = {path: signature(operation) for path, operation in ROUTES.items()}
+def make_handler(db_path, hall, routes, role='record'):
+    signatures = {path: signature(operation) for path, operation in routes.items()}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -81,7 +94,7 @@ def make_handler(db_path, hall):
 
         def do_POST(self):
             try:
-                operation = ROUTES.get(self.path)
+                operation = routes.get(self.path)
                 if operation is None:
                     raise BusinessError('unknown_endpoint', 404)
                 payload = self._read_object()
@@ -89,6 +102,10 @@ def make_handler(db_path, hall):
                     signatures[self.path].bind(None, hall, **payload)
                 except TypeError as error:
                     raise BusinessError('invalid_request_fields', 400) from error
+                if role in SEATS:
+                    valid_seat(payload['seat'])
+                    if payload['seat'] != role:
+                        raise BusinessError('wrong_seat')
                 with transaction(db_path) as db:
                     result = operation(db, hall, **payload)
                 code = RESULT_CODES.get(result['status'], 200)
@@ -107,7 +124,7 @@ def make_handler(db_path, hall):
     return Handler
 
 
-def create_server(db_path, seed_path, port):
+def create_server(db_path, seed_path, port, role='record', policy=None):
     seed = json.loads(Path(seed_path).read_text(encoding='utf-8'))
     if not isinstance(seed, dict):
         raise BusinessError('invalid_seed', 400)
@@ -116,7 +133,10 @@ def create_server(db_path, seed_path, port):
     with transaction(db_path) as db:
         initialize_rehearsal_sections(db, hall, seed.get('sections'))
         initialize_roster(db, hall)
-    return ThreadingHTTPServer(('127.0.0.1', port), make_handler(db_path, hall))
+        if role not in SEATS:
+            configure_policy(db, hall, policy)
+    routes = SEAT_ROUTES if role in SEATS else RECORD_ROUTES
+    return ThreadingHTTPServer(('127.0.0.1', port), make_handler(db_path, hall, routes, role))
 
 
 def serve(db_path, seed_path=DEFAULT_SEED, port=8765):
@@ -129,8 +149,8 @@ def serve(db_path, seed_path=DEFAULT_SEED, port=8765):
 
 
 @contextmanager
-def running_server(db_path, seed_path=DEFAULT_SEED):
-    with create_server(db_path, seed_path, 0) as server:
+def running_server(db_path, seed_path=DEFAULT_SEED, role='record', policy=None):
+    with create_server(db_path, seed_path, 0, role=role, policy=policy) as server:
         thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
         thread.start()
         try:
@@ -206,6 +226,48 @@ def demo():
     print(json.dumps({'old_record': old_record, 'new_record': new_record}, ensure_ascii=False))
 
 
+def demo_trial():
+    with TemporaryDirectory() as directory, ExitStack() as servers:
+        base = Path(directory)
+        ports = {role: servers.enter_context(running_server(base / f'{role}.sqlite', role=role))
+                 for role in ('record', *SEATS)}
+
+        def send(role, path, **payload):
+            return request_json(ports[role], path, **payload)
+
+        policy = send('record', '/trial/policy')['policy']
+        shared = _expect(send('record', '/call', seat='甲', op_id='U', text='开场'), 'called')
+        _expect(send('record', '/report', resource='call', op_id='U'), 'called')
+        opening = {'shift': 'S1', 'item_id': 'entrance', 'op_id': 'open', 'shared_op_id': 'U'}
+        if policy == 'designated':
+            opening['official_seat'] = '乙'
+        opened = _expect(send('record', '/trial/open', **opening), 'opened')
+        for seat in SEATS:
+            _expect(send(seat, '/trial/install', seat=seat, op_id='install',
+                         ticket=opened['tickets'][seat]), 'installed')
+        singles = {}
+        for seat, text in (('甲', '北门'), ('乙', '南门')):
+            singles[seat] = _expect(send(seat, '/trial/single', seat=seat, item_id='entrance',
+                                         op_id='X', text=text), 'called')
+        joints = {}
+        for seat in SEATS:
+            joints[seat] = _expect(send(seat, '/trial/joint', seat=seat, item_id='entrance',
+                                        op_id='J', originals=[opened['shared'],
+                                                              singles[seat]['receipt']]), 'called')
+        _expect(send('record', '/switch_shift', shift='S1', op_id='cut'), 'switched')
+        for seat in SEATS:
+            _expect(send('record', '/trial/report', item_id='entrance', seat=seat,
+                         op_id=f'send-{seat}', terminal=joints[seat]['terminal']), 'verified')
+        if policy == 'teacher':
+            _expect(send('record', '/trial/decide', item_id='entrance', op_id='judge', seat='甲',
+                         receipt=joints['甲']['receipt']), 'decided')
+        signed = _expect(send('record', '/issue_record', shift='S1', op_id='record-1'), 'signed')
+    print('POINTWISE_TRIAL ' + json.dumps({'policy': policy, 'official': signed['trial']['official'],
+                                           'joints': {seat: joints[seat]['text'] for seat in SEATS}},
+                                          ensure_ascii=False))
+    print(json.dumps(signed, ensure_ascii=False))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='石桥读剧馆交班服务')
     commands = parser.add_subparsers(dest='command', required=True)
@@ -219,6 +281,7 @@ def main(argv=None):
         serve(options.db, options.seed, options.port)
     else:
         demo()
+        demo_trial()
 
 
 if __name__ == '__main__':

@@ -7,10 +7,14 @@ class RecordSnapshot:
     shift: str
     op_id: str
     lines: dict
+    trial: dict | None = None
 
     def result(self):
-        return {'status': 'signed', 'shift': self.shift, 'lines': self.lines,
-                'receipt': {'op_id': self.op_id, 'shift': self.shift}}
+        result = {'status': 'signed', 'shift': self.shift, 'lines': self.lines,
+                  'receipt': {'op_id': self.op_id, 'shift': self.shift}}
+        if self.trial is not None:
+            result['trial'] = self.trial
+        return result
 
 
 def store_signed_record(db, hall, snapshot):

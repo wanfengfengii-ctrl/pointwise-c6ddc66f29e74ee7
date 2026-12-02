@@ -1,4 +1,5 @@
 import argparse
+import os
 
 from desk.http_service import DEFAULT_SEED, create_server
 
@@ -10,7 +11,8 @@ def main():
     parser.add_argument("--db", default="rehearsal.sqlite")
     parser.add_argument("--seed", default=DEFAULT_SEED)
     args = parser.parse_args()
-    with create_server(args.db, args.seed, args.port) as server:
+    role = os.environ.get("REHEARSAL_ROLE", "record")
+    with create_server(args.db, args.seed, args.port, role=role) as server:
         base_handler = server.RequestHandlerClass
 
         class Handler(base_handler):
